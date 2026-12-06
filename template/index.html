@@ -1,0 +1,51 @@
+{% extends "base.html" %}{% block content %}
+<div class="hero">
+<h1>Crea videos motion graphics profesionales</h1>
+<p>Describe tu idea, elige una plantilla o personaliza todo. La IA de OpenRouter escribe el guion, la voz gratis lo narra y ffmpeg lo renderiza en MP4, listo para Reels, TikTok, YouTube y Facebook.</p>
+</div>
+
+<div class="card"><h2>🎨 Plantillas rápidas — toca una y listo</h2>
+<p class="sub">12 plantillas de todos los tipos: devocional, noticia, promo, historia, motivacional, tutorial, música, cumpleaños, negocio, educativo, deportes y cocina.</p>
+<div class="templates" id="tplGrid">
+{% for t in templates %}
+<div class="tpl" data-tpl='{{ t | tojson }}'>
+<div class="emoji">{{ t.emoji }}</div><h3>{{ t.name }}</h3><p>{{ t.description }}</p>
+<span class="tag">{{ t.type }}</span><span class="tag">{{ t.style }}</span><span class="tag">{{ t.orientation }}</span><span class="tag">{{ t.resolution }}</span>
+</div>
+{% endfor %}
+</div></div>
+
+<form id="genForm" class="card">
+<h2>✍️ Tu video</h2>
+<label>Título del video <input name="title" required placeholder="Ej. Tu cuerpo es templo del Espíritu Santo"></label>
+<label>Descripción detallada <textarea name="description" rows="4" required placeholder="Describe con detalle qué debe decir y mostrar el video, escena por escena…"></textarea></label>
+<div class="grid">
+<label>Tipo <select name="type">{% for t in types %}<option>{{t}}</option>{% endfor %}</select></label>
+<label>Estilo visual <select name="style">{% for s in styles %}<option>{{s}}</option>{% endfor %}</select></label>
+<label>Orientación <select name="orientation"><option value="vertical">Vertical 9:16 (Reels / TikTok)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option><option value="cuadrado">Cuadrado 1:1 (Feed)</option></select></label>
+<label>Resolución <select name="resolution"><option>480p</option><option selected>720p</option><option>1080p</option></select></label>
+<label>Personaje <select name="character">{% for c,n in characters %}<option value="{{c}}">{{n}}</option>{% endfor %}</select></label>
+<label>Voz gratis <select name="voice" id="voiceSel">{% for v,n in voices %}<option value="{{v}}">{{n}}</option>{% endfor %}</select></label>
+<label>N.º de escenas <input type="number" name="scenes" value="3" min="2" max="8"></label>
+<label>Logo / marca de agua <input type="file" id="logoFile" accept="image/*"></label>
+</div>
+<div class="grid3">
+<label class="check"><input type="checkbox" name="music" value="1"> 🎵 Música de fondo</label>
+<label class="check"><input type="checkbox" name="intro_outro" value="1" checked> 🎬 Intro y outro</label>
+<label class="check"><input type="checkbox" id="editScenes" value="1"> ✏️ Editar escenas antes de renderizar</label>
+</div>
+<button type="button" id="voiceBtn" class="btn-ghost btn">🔊 Escuchar esta voz</button>
+<audio id="voiceAudio" controls class="hidden" style="width:100%;margin-top:8px"></audio>
+<br><button type="submit">🚀 Crear video</button>
+</form>
+
+<div id="scriptBox" class="card hidden"><h2>✏️ Edita las escenas y luego renderiza</h2>
+<p class="sub">Cambia el título o la narración de cada escena. Cuando esté como quieres, pulsa “Renderizar con estas escenas”.</p>
+<div id="sceneList"></div>
+<button id="renderEditedBtn" class="btn">🎬 Renderizar con estas escenas</button></div>
+
+<div id="job" class="card hidden"><h2>Progreso</h2><div class="bar"><div id="barFill"></div></div><p id="jobStatus"></p><pre id="jobLog"></pre>
+<video id="preview" controls class="hidden" style="width:100%;max-width:480px"></video><br>
+<a id="downloadBtn" class="btn hidden" href="#">⬇️ Descargar MP4</a>
+<button id="publishBtn" class="btn hidden">📘 Publicar en Facebook</button><p id="publishMsg"></p></div>
+{% endblock %}

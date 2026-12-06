@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% block content %}
+<h1>Administración</h1>
+{% if not logged %}
+<form method="post" class="card"><input type="hidden" name="action" value="login">
+<p>Usuario por defecto: <b>admin</b> / contraseña: <b>admin123</b> — cámbiala al entrar.</p>
+{% if error %}<p style="color:#f87171">{{ error }}</p>{% endif %}
+<label>Usuario <input name="user" value="admin"></label>
+<label>Contraseña <input type="password" name="password"></label>
+<button>Entrar</button></form>
+{% else %}
+<form method="post" class="card"><h2>🔑 OpenRouter (IA)</h2>
+<p class="sub">Crea tu cuenta gratis en <a href="https://openrouter.ai" target="_blank">openrouter.ai</a> → Keys → Create Key. Pega tu token <b>sk-or-v1-…</b> aquí. Sin token, la app usa guion local.</p>
+<label>Token OpenRouter <input type="password" name="openrouter_api_key" value="{{ settings.openrouter_api_key }}" placeholder="sk-or-v1-…"></label>
+<label>Modelo <input name="openrouter_model" value="{{ settings.openrouter_model }}"></label>
+<button type="button" onclick="testOR()">Probar conexión OpenRouter</button> <span id="orMsg"></span>
+<script>async function testOR(){const r=await fetch('/api/test/openrouter',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();document.getElementById('orMsg').textContent=j.message;}</script>
+
+<h2>📘 Facebook</h2>
+<p class="sub">Crea tu app en <a href="https://developers.facebook.com" target="_blank">developers.facebook.com</a>, permisos <b>pages_manage_posts</b> y <b>pages_read_engagement</b>. Genera el Page Access Token en Graph API Explorer.</p>
+<label>Page ID <input name="facebook_page_id" value="{{ settings.facebook_page_id }}"></label>
+<label>Page Access Token <input type="password" name="facebook_page_access_token" value="{{ settings.facebook_page_access_token }}"></label>
+<button type="button" onclick="testFB()">Probar página</button> <span id="fbMsg"></span>
+<script>async function testFB(){const r=await fetch('/api/test/facebook',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();document.getElementById('fbMsg').textContent=j.message;}</script>
+
+<h2>☁️ Respaldo en la nube — Supabase (gratis)</h2>
+<p class="sub">Crea tu cuenta gratis en <a href="https://supabase.com" target="_blank">supabase.com</a> → New project → en SQL Editor ejecuta el archivo <b>sql/supabase_schema.sql</b> → en Settings → API copia la <b>Project URL</b> y la <b>service_role key</b>. Guía completa: <b>README-BACKUP.md</b>. Sin esto, el respaldo local sigue funcionando.</p>
+<label>Supabase URL <input name="supabase_url" value="{{ settings.supabase_url }}" placeholder="https://xxxx.supabase.co"></label>
+<label>Supabase service_role key <input type="password" name="supabase_key" value="{{ settings.supabase_key }}" placeholder="eyJhbGciOi…"></label>
+<button type="button" onclick="testBK()">Probar Supabase</button> <span id="bkMsg"></span>
+<script>async function testBK(){const r=await fetch('/api/test/backup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();document.getElementById('bkMsg').textContent=j.message;}</script>
+<p>Estado: {% if backup.configured %}<span class="badge ok">Configurado</span>{% else %}<span class="badge warn">No configurado</span>{% endif %} — {{ backup.message }}</p>
+<button type="button" id="backupNow">☁️ Respaldar ahora en Supabase</button>
+<button type="button" id="backupRestore" class="btn-ghost btn">↩️ Ver videos en la nube</button>
+<p id="backupMsg"></p>
+<p><a class="btn" href="/api/backup/export">⬇️ Descargar respaldo local (ZIP)</a></p>
+<form action="/api/backup/import" method="post" enctype="multipart/form-data" style="margin-top:10px">
+<label>Importar respaldo local (ZIP) <input type="file" name="file" accept=".zip"></label>
+<button>Importar respaldo</button></form>
+
+<h2>⚙️ Ajustes generales</h2>
+<label>URL pública del estudio (para la app Android) <input name="studio_url" value="{{ settings.studio_url }}" placeholder="https://tu-app.onrender.com"></label>
+<label>Texto de marca de agua <input name="watermark_text" value="{{ settings.watermark_text }}" placeholder="Motion Graphics Studio"></label>
+<label>Proveedor TTS <input name="tts_provider" value="{{ settings.tts_provider }}" placeholder="edge-tts"></label>
+<label>Resolución por defecto <input name="default_resolution" value="{{ settings.default_resolution }}" placeholder="720p"></label>
+<label>Orientación por defecto <input name="default_orientation" value="{{ settings.default_orientation }}" placeholder="vertical"></label>
+<label>Nueva contraseña de admin <input type="password" name="admin_password" placeholder="Dejar vacío para no cambiar"></label>
+<button>💾 Guardar todo</button></form>
+<p><a href="/admin">Cerrar sesión</a> (borra la cookie del navegador)</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block content %}
+<h1>Biblioteca de videos</h1>
+{% if not jobs %}<p>Aún no hay videos. Crea el primero en el Estudio.</p>{% endif %}
+{% for j in jobs %}<div class="card"><b>{{j.title}}</b> — {{j.type}} · {{j.style}} · {{j.orientation}} {{j.resolution}} · {{j.status}} ({{j.progress}}%)<br>
+<small>{{j.created_at}} · Voz: {{j.voice}}</small><br>
+{% if j.output_path %}<a class="btn" href="/api/jobs/{{j.id}}/download">⬇️ Descargar MP4</a>
+<button class="btn" onclick="publishFB('{{j.id}}')">📘 Publicar en Facebook</button>{% endif %}
+{% if j.facebook_id %}<span>✅ Facebook: {{j.facebook_id}}</span>{% endif %}</div>{% endfor %}
+<script>async function publishFB(id){const r=await fetch('/api/publish/facebook',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({job_id:id})});const d=await r.json();alert(d.message);location.reload();}</script>
+{% endblock %}
