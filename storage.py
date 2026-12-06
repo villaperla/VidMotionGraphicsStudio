@@ -14,6 +14,27 @@ def init_db():
     c.execute("""CREATE TABLE IF NOT EXISTS automation(
         id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, topic TEXT, type TEXT,
         style TEXT, orientation TEXT, resolution TEXT, voice TEXT, schedule TEXT, active INTEGER DEFAULT 1)""")
+    # v3: biblioteca de audios propios del usuario
+    c.execute("""CREATE TABLE IF NOT EXISTS audios(
+        id TEXT PRIMARY KEY, filename TEXT, original_name TEXT, path TEXT,
+        duration REAL, codec TEXT, size INTEGER,
+        created_at TEXT DEFAULT (datetime('now')) )""")
+    # v3: publicaciones programadas en Facebook
+    c.execute("""CREATE TABLE IF NOT EXISTS scheduled(
+        id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, title TEXT,
+        publish_at TEXT, status TEXT DEFAULT 'pending', message TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now')) )""")
+    # v3: columnas nuevas en jobs (migración suave si la BD ya existe)
+    for col, ddl in (
+        ("audio_id", "TEXT"), ("audio_mode", "TEXT DEFAULT 'tts'"),
+        ("transition", "TEXT DEFAULT 'fade'"), ("speed", "REAL DEFAULT 1.0"),
+        ("srt_path", "TEXT"), ("thumbnail_path", "TEXT"),
+        ("background_image", "TEXT"),
+    ):
+        try:
+            c.execute(f"ALTER TABLE jobs ADD COLUMN {col} {ddl}")
+        except Exception:
+            pass
     c.commit(); c.close()
 
 def get_setting(key, default=""):

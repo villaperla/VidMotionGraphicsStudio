@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Motion Graphics Studio</string>
+    <!-- CAMBIA SOLO ESTA URL por la de tu Render (ej. https://tu-app.onrender.com) -->
+    <string name="studio_url">https://motion-graphics-studio.onrender.com</string>
+</resources>

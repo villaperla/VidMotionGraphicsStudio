@@ -1,5 +1,12 @@
-"""Motion Graphics Studio v2 — Flask app completa."""
+"""Motion Graphics Studio v3 — Flask app completa.
+v3: MI AUDIO propio (subir antes de crear el video, sincronizado con el
+audio real: pausas de 0.5s, detección de silencios, karaoke por reloj de
+audio), transcripción gratis, subtítulos SRT, miniatura, imagen de fondo,
+transiciones, velocidad, biblioteca de audios, lote y publicación programada.
+Se mantiene todo lo de v2: OpenRouter, TTS gratis, Supabase, Facebook, Admin, AIDE.
+"""
 import os, json, sqlite3, threading, uuid, time
+from datetime import datetime
 from pathlib import Path
 from flask import Flask, render_template, request, jsonify, send_file, redirect, url_for, session
 from dotenv import load_dotenv
@@ -8,14 +15,19 @@ import config
 from storage import init_db, get_setting, set_setting, hash_pw
 from services.openrouter import generate_script, test_connection as or_test
 from services.tts import synthesize, VOICES
-from services.renderer import render_video, probe
+from services.renderer import render_video, render_video_own_audio, probe
 from services.facebook import publish_video, test_page, list_videos
 from services import backup as backup_svc
+from services import own_audio as oa
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
 init_db()
 JOBS = {}
+AUDIO_DIR = Path(config.UPLOADS_DIR) / "audio"
+AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+IMAGE_DIR = Path(config.UPLOADS_DIR) / "images"
+IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 
 def _db():
     return sqlite3.connect(config.DB_PATH)
@@ -34,6 +46,12 @@ def _logo_path():
     p = Path(config.UPLOADS_DIR) / "logo.png"
     return str(p) if p.exists() else None
 
+def _get_audio(audio_id):
+    c = _db(); r = c.execute("SELECT * FROM audios WHERE id=?", (audio_id,)).fetchone(); c.close()
+    if not r:
+        return None
+    return dict(zip(["id", "filename", "original_name", "path", "duration", "codec", "size", "created_at"], r))
+
 def run_job(job_id, payload):
     job_dir = Path(config.JOBS_DIR) / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -47,41 +65,106 @@ def run_job(job_id, payload):
         else:
             _log(job_id, f"Generando guion con {model if api_key else 'plantilla local (sin token)'}…")
             script = generate_script(api_key, model, payload["title"], payload["description"],
-                                     payload["type"], payload["style"], int(payload.get("scenes", 3)))
+                                     payload.get("type", "devocional"), payload.get("style", "Neón"),
+                                     int(payload.get("scenes", 3)))
             _log(job_id, f"Guion listo ({script['source']}): {len(script['scenes'])} escenas.")
         JOBS[job_id]["script"] = script
-        if payload.get("intro_outro"):
-            script["scenes"] = ([{"n": 0, "heading": payload["title"],
-                                  "narration": f"Bienvenidos. {payload['title']}.",
-                                  "on_screen": payload["title"], "visual": "Portada con el título del video"}]
-                                + script["scenes"]
-                                + [{"n": 99, "heading": "¡Gracias por ver!",
-                                    "narration": "Gracias por ver este video. Comparte, comenta y suscríbete.",
-                                    "on_screen": "¡Gracias!", "visual": "Cierre con llamada a suscribirse"}])
-            _log(job_id, "Intro y outro añadidos.")
-        _progress(job_id, 25, "tts")
-        audios, durations = [], []
-        voice = payload.get("voice", "es-MX-JorgeNeural")
-        for i, sc in enumerate(script["scenes"]):
-            ok, path, dur, prov = synthesize(sc["narration"], voice, str(job_dir / f"scene{i+1}.mp3"))
-            audios.append(path); durations.append(dur + 0.5)
-            _log(job_id, f"Escena {i+1}: voz {prov}, {dur:.1f}s — {sc['heading']}")
-            _progress(job_id, 25 + int(35 * (i + 1) / len(script["scenes"])), "tts")
-        _log(job_id, "Renderizando MP4 con ffmpeg + Pillow…")
-        _progress(job_id, 65, "rendering")
-        out, total = render_video(job_dir, script, audios, durations,
-                                  payload.get("orientation", "vertical"), payload.get("resolution", "480p"),
-                                  payload.get("style", "Neón"), fps=24,
-                                  character=payload.get("character", "predicador"),
-                                  music=bool(payload.get("music")),
-                                  logo_path=_logo_path())
-        dest = Path(config.OUTPUT_DIR) / f"{job_id}.mp4"
-        import shutil; shutil.copy(out, dest)
-        _log(job_id, f"Video listo: {total:.1f}s, {dest.name}")
-        c = _db(); c.execute("UPDATE jobs SET output_path=? WHERE id=?", (str(dest), job_id)); c.commit(); c.close()
-        JOBS[job_id]["output_path"] = str(dest)
-        _progress(job_id, 100, "done")
-        # Respaldo automático en la nube (si está configurado; nunca rompe el trabajo)
+        transition = payload.get("transition", "fade")
+        bg_image = payload.get("background_image") or None
+        speed = float(payload.get("speed", 1.0) or 1.0)
+        audio_mode = payload.get("audio_mode", "tts")
+        audio_id = payload.get("audio_id")
+
+        # ---- MI AUDIO: usar el audio propio, sincronizado con su reloj real ----
+        if audio_mode == "own" and audio_id:
+            audio = _get_audio(audio_id)
+            if not audio or not Path(audio["path"]).exists():
+                raise RuntimeError("El audio propio elegido ya no existe. Vuelve a subirlo.")
+            _log(job_id, f"Mi audio: {audio['original_name']} ({audio['duration']:.1f}s, {audio['codec']}).")
+            _progress(job_id, 15, "audio")
+            processed = job_dir / "own_processed.mp3"
+            ok_p, dur_p = oa.process_audio(audio["path"], processed, speed=speed,
+                                           normalize=bool(payload.get("normalize", True)),
+                                           trim_silence=bool(payload.get("trim_silence", False)))
+            if not ok_p:
+                raise RuntimeError("No se pudo procesar tu audio (formato no compatible).")
+            _log(job_id, f"Audio procesado: {dur_p:.1f}s (velocidad {speed}x, normalizado).")
+            segments, silences, total_a = oa.detect_silences(processed)
+            _log(job_id, f"Pausas reales detectadas: {len(silences)} silencios, {len(segments)} frases de voz.")
+            # Intro/outro solo en modo TTS; con audio propio el audio manda
+            n = len(script["scenes"])
+            scene_segs = oa.split_segments(segments, n) if segments else []
+            if len(scene_segs) != n or not scene_segs:
+                # Sin silencios claros: repartir por duración proporcional al texto
+                _log(job_id, "Sin silencios claros: reparto el audio por escenas según el texto.")
+                scene_segs = []
+                words = [max(1, len(sc.get("narration", "").split())) for sc in script["scenes"]]
+                tot_w = sum(words)
+                t = 0.0
+                for w in words:
+                    d = dur_p * w / tot_w
+                    scene_segs.append({"start": round(t, 2), "end": round(t + d, 2), "duration": round(d, 2)})
+                    t += d
+            for i, seg in enumerate(scene_segs):
+                _log(job_id, f"Escena {i+1}: audio {seg['start']:.1f}s–{seg['end']:.1f}s — {script['scenes'][i].get('heading','')}")
+            _progress(job_id, 30, "rendering")
+            _log(job_id, "Renderizando MP4 con tu audio (karaoke por reloj de audio)…")
+            out, total, thumb, srt = render_video_own_audio(
+                job_dir, script, processed, scene_segs,
+                payload.get("orientation", "vertical"), payload.get("resolution", "480p"),
+                payload.get("style", "Neón"), fps=24,
+                character=payload.get("character", "predicador"),
+                music=bool(payload.get("music")), logo_path=_logo_path(),
+                transition=transition, background_image=bg_image)
+            dest = Path(config.OUTPUT_DIR) / f"{job_id}.mp4"
+            import shutil; shutil.copy(out, dest)
+            _log(job_id, f"Video listo con tu audio: {total:.1f}s, {dest.name}")
+            _log(job_id, f"Subtítulos: {srt} · Miniatura: {thumb}")
+            c = _db()
+            c.execute("UPDATE jobs SET output_path=?, srt_path=?, thumbnail_path=?, audio_id=?, audio_mode=?, transition=?, speed=? WHERE id=?",
+                      (str(dest), str(job_dir / "subtitles.srt"), str(job_dir / "thumbnail.jpg"),
+                       audio_id, "own", transition, speed, job_id))
+            c.commit(); c.close()
+            JOBS[job_id]["output_path"] = str(dest)
+            _progress(job_id, 100, "done")
+        else:
+            # ---- TTS (v1/v2, sin cambios de comportamiento) ----
+            if payload.get("intro_outro"):
+                script["scenes"] = ([{"n": 0, "heading": payload["title"],
+                                      "narration": f"Bienvenidos. {payload['title']}.",
+                                      "on_screen": payload["title"], "visual": "Portada con el título del video"}]
+                                    + script["scenes"]
+                                    + [{"n": 99, "heading": "¡Gracias por ver!",
+                                        "narration": "Gracias por ver este video. Comparte, comenta y suscríbete.",
+                                        "on_screen": "¡Gracias!", "visual": "Cierre con llamada a suscribirse"}])
+                _log(job_id, "Intro y outro añadidos.")
+            _progress(job_id, 25, "tts")
+            audios, durations = [], []
+            voice = payload.get("voice", "es-MX-JorgeNeural")
+            for i, sc in enumerate(script["scenes"]):
+                ok, path, dur, prov = synthesize(sc["narration"], voice, str(job_dir / f"scene{i+1}.mp3"))
+                audios.append(path); durations.append(dur + 0.5)
+                _log(job_id, f"Escena {i+1}: voz {prov}, {dur:.1f}s — {sc['heading']}")
+                _progress(job_id, 25 + int(35 * (i + 1) / len(script["scenes"])), "tts")
+            _log(job_id, "Renderizando MP4 con ffmpeg + Pillow…")
+            _progress(job_id, 65, "rendering")
+            out, total = render_video(job_dir, script, audios, durations,
+                                      payload.get("orientation", "vertical"), payload.get("resolution", "480p"),
+                                      payload.get("style", "Neón"), fps=24,
+                                      character=payload.get("character", "predicador"),
+                                      music=bool(payload.get("music")),
+                                      logo_path=_logo_path(), transition=transition,
+                                      background_image=bg_image)
+            dest = Path(config.OUTPUT_DIR) / f"{job_id}.mp4"
+            import shutil; shutil.copy(out, dest)
+            _log(job_id, f"Video listo: {total:.1f}s, {dest.name}")
+            c = _db()
+            c.execute("UPDATE jobs SET output_path=?, srt_path=?, thumbnail_path=?, audio_mode=?, transition=?, speed=? WHERE id=?",
+                      (str(dest), str(job_dir / "subtitles.srt"), str(job_dir / "thumbnail.jpg"),
+                       "tts", transition, speed, job_id))
+            c.commit(); c.close()
+            JOBS[job_id]["output_path"] = str(dest)
+            _progress(job_id, 100, "done")
         try:
             ok_b, msg_b = backup_svc.sync_video(JOBS[job_id])
             _log(job_id, f"Respaldo: {msg_b}")
@@ -95,8 +178,9 @@ def _new_job(payload):
     job_id = str(uuid.uuid4())[:8]
     JOBS[job_id] = {"status": "queued", "progress": 0, "log": [], "output_path": None, **payload}
     c = _db(); c.execute("INSERT INTO jobs(id,title,description,type,style,orientation,resolution,voice,status,progress,log) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                         (job_id, payload["title"], payload["description"], payload["type"], payload["style"],
-                          payload["orientation"], payload["resolution"], payload["voice"], "queued", 0, ""))
+                         (job_id, payload["title"], payload["description"], payload.get("type", "devocional"),
+                          payload.get("style", "Neón"), payload.get("orientation", "vertical"),
+                          payload.get("resolution", "480p"), payload.get("voice", ""), "queued", 0, ""))
     c.commit(); c.close()
     threading.Thread(target=run_job, args=(job_id, payload), daemon=True).start()
     return job_id
@@ -105,22 +189,61 @@ def _payload_from(d):
     return {"title": d.get("title", "Video sin título"), "description": d.get("description", ""),
             "type": d.get("type", "devocional"), "style": d.get("style", "Neón"),
             "orientation": d.get("orientation", "vertical"), "resolution": d.get("resolution", "480p"),
-            "voice": d.get("voice", "es-MX-JorgeNeural"), "scenes": int(d.get("scenes", 3)),
+            "voice": d.get("voice", "es-MX-JorgeNeural"), "scenes": int(d.get("scenes", 3) or 3),
             "character": d.get("character", "predicador"),
             "music": bool(d.get("music")), "intro_outro": bool(d.get("intro_outro")),
-            "script": d.get("script")}
+            "script": d.get("script"),
+            "audio_mode": d.get("audio_mode", "tts"), "audio_id": d.get("audio_id"),
+            "transition": d.get("transition", "fade"), "speed": float(d.get("speed", 1.0) or 1.0),
+            "normalize": bool(d.get("normalize", True)), "trim_silence": bool(d.get("trim_silence", False)),
+            "background_image": d.get("background_image")}
+
+def _scheduler_loop():
+    """Publica en Facebook los videos programados cuya hora ya llegó.
+    Best-effort: en Render gratis la app duerme, así que puede publicarse
+    tarde; en un servidor siempre encendido es puntual."""
+    while True:
+        try:
+            time.sleep(60)
+            now = datetime.now().strftime("%Y-%m-%d %H:%M")
+            c = _db()
+            rows = c.execute("SELECT id, job_id, title FROM scheduled WHERE status='pending' AND publish_at<=?", (now,)).fetchall()
+            c.close()
+            for sid, job_id, title in rows:
+                try:
+                    page_id = get_setting("facebook_page_id", os.environ.get("FACEBOOK_PAGE_ID", ""))
+                    token = get_setting("facebook_page_access_token", os.environ.get("FACEBOOK_PAGE_ACCESS_TOKEN", ""))
+                    c2 = _db(); r = c2.execute("SELECT output_path,title,description FROM jobs WHERE id=?", (job_id,)).fetchone(); c2.close()
+                    if not r or not r[0]:
+                        raise RuntimeError("Video no encontrado")
+                    ok, msg, vid = publish_video(page_id, token, r[0], r[1], r[2] or "")
+                    c3 = _db()
+                    c3.execute("UPDATE scheduled SET status=?, message=? WHERE id=?",
+                               ("done" if ok else "error", msg, sid)); c3.commit(); c3.close()
+                except Exception as e:
+                    c4 = _db(); c4.execute("UPDATE scheduled SET status=?, message=? WHERE id=?", ("error", str(e), sid)); c4.commit(); c4.close()
+        except Exception:
+            time.sleep(60)
+
+threading.Thread(target=_scheduler_loop, daemon=True).start()
 
 @app.route("/")
 def index():
+    c = _db(); audios = c.execute("SELECT * FROM audios ORDER BY created_at DESC").fetchall(); c.close()
+    audios = [dict(zip(["id", "filename", "original_name", "path", "duration", "codec", "size", "created_at"], r)) for r in audios]
     return render_template("index.html", voices=VOICES, styles=config.STYLES, types=config.TYPES,
-                           templates=config.TEMPLATES, characters=config.CHARACTERS)
+                           templates=config.TEMPLATES, characters=config.CHARACTERS, audios=audios)
 
 @app.route("/library")
 def library():
-    c = _db(); rows = c.execute("SELECT * FROM jobs ORDER BY created_at DESC").fetchall(); c.close()
+    c = _db(); rows = c.execute("SELECT * FROM jobs ORDER BY created_at DESC").fetchall()
+    audios = c.execute("SELECT * FROM audios ORDER BY created_at DESC").fetchall()
+    sched = c.execute("SELECT * FROM scheduled ORDER BY publish_at DESC").fetchall(); c.close()
     jobs = [dict(zip(["id", "title", "description", "type", "style", "orientation", "resolution",
                       "voice", "status", "progress", "log", "output_path", "facebook_id", "created_at"], r)) for r in rows]
-    return render_template("library.html", jobs=jobs)
+    audios = [dict(zip(["id", "filename", "original_name", "path", "duration", "codec", "size", "created_at"], r)) for r in audios]
+    sched = [dict(zip(["id", "job_id", "title", "publish_at", "status", "message", "created_at"], r)) for r in sched]
+    return render_template("library.html", jobs=jobs, audios=audios, scheduled=sched)
 
 @app.route("/admin", methods=["GET", "POST"])
 def admin():
@@ -167,12 +290,11 @@ def api_templates():
 
 @app.route("/api/script", methods=["POST"])
 def api_script():
-    """Genera solo el guion (para editar escenas antes de renderizar)."""
     d = request.get_json(force=True)
     api_key = get_setting("openrouter_api_key", os.environ.get("OPENROUTER_API_KEY", ""))
     model = get_setting("openrouter_model", config.OPENROUTER_MODEL)
     script = generate_script(api_key, model, d.get("title", "Video"), d.get("description", ""),
-                             d.get("type", "devocional"), d.get("style", "Neón"), int(d.get("scenes", 3)))
+                             d.get("type", "devocional"), d.get("style", "Neón"), int(d.get("scenes", 3) or 3))
     return jsonify(script)
 
 @app.route("/api/generate", methods=["POST"])
@@ -180,9 +302,24 @@ def api_generate():
     d = request.get_json(force=True)
     return jsonify({"job_id": _new_job(_payload_from(d))})
 
+@app.route("/api/batch", methods=["POST"])
+def api_batch():
+    """Crea varios videos en cola desde una lista de títulos/descripciones."""
+    d = request.get_json(force=True)
+    items = d.get("videos") or []
+    if not items or len(items) > 10:
+        return jsonify({"error": "Envía entre 1 y 10 videos"}), 400
+    ids = []
+    for item in items:
+        base = _payload_from(d)
+        base.update({"title": item.get("title", "Video sin título"),
+                     "description": item.get("description", ""),
+                     "type": item.get("type", base["type"])})
+        ids.append(_new_job(base))
+    return jsonify({"job_ids": ids, "count": len(ids)})
+
 @app.route("/api/render", methods=["POST"])
 def api_render():
-    """Renderiza con un guion ya editado por el usuario."""
     d = request.get_json(force=True)
     payload = _payload_from(d)
     payload["script"] = d.get("script")
@@ -209,6 +346,20 @@ def api_download(job_id):
         return jsonify({"error": "video aún no listo"}), 404
     return send_file(r[0], as_attachment=True, download_name=f"{job_id}.mp4", mimetype="video/mp4")
 
+@app.route("/api/jobs/<job_id>/srt")
+def api_srt(job_id):
+    p = Path(config.JOBS_DIR) / job_id / "subtitles.srt"
+    if not p.exists():
+        return jsonify({"error": "subtítulos aún no listos"}), 404
+    return send_file(p, as_attachment=True, download_name=f"{job_id}.srt", mimetype="text/plain")
+
+@app.route("/api/jobs/<job_id>/thumbnail")
+def api_thumbnail(job_id):
+    p = Path(config.JOBS_DIR) / job_id / "thumbnail.jpg"
+    if not p.exists():
+        return jsonify({"error": "miniatura aún no lista"}), 404
+    return send_file(p, mimetype="image/jpeg")
+
 @app.route("/api/publish/facebook", methods=["POST"])
 def api_publish():
     d = request.get_json(force=True)
@@ -221,6 +372,144 @@ def api_publish():
     if ok:
         c = _db(); c.execute("UPDATE jobs SET facebook_id=? WHERE id=?", (vid, d.get("job_id"))); c.commit(); c.close()
     return jsonify({"ok": ok, "message": msg, "video_id": vid})
+
+@app.route("/api/schedule/facebook", methods=["POST"])
+def api_schedule():
+    """Programa la publicación de un video en Facebook para una fecha/hora."""
+    d = request.get_json(force=True)
+    job_id, publish_at = d.get("job_id"), d.get("publish_at", "")
+    if not job_id or not publish_at:
+        return jsonify({"ok": False, "message": "Falta el video o la fecha/hora"}), 400
+    try:
+        datetime.strptime(publish_at, "%Y-%m-%d %H:%M")
+    except Exception:
+        return jsonify({"ok": False, "message": "Fecha inválida. Usa formato AAAA-MM-DD HH:MM"}), 400
+    c = _db()
+    r = c.execute("SELECT title FROM jobs WHERE id=?", (job_id,)).fetchone()
+    if not r:
+        c.close(); return jsonify({"ok": False, "message": "Video no encontrado"}), 404
+    c.execute("INSERT INTO scheduled(job_id,title,publish_at) VALUES(?,?,?)", (job_id, r[0], publish_at))
+    c.commit(); c.close()
+    return jsonify({"ok": True, "message": f"Programado para el {publish_at}. Se publicará automáticamente (en Render gratis puede tardar si la app está dormida)."})
+
+# ---- MI AUDIO ----
+@app.route("/api/audio/upload", methods=["POST"])
+def api_audio_upload():
+    f = request.files.get("audio")
+    if not f or not f.filename:
+        return jsonify({"ok": False, "message": "No se recibió ningún archivo de audio"}), 400
+    ext = Path(f.filename).suffix.lower()
+    if ext not in oa.ALLOWED_EXT:
+        return jsonify({"ok": False, "message": f"Formato no aceptado ({ext}). Sube MP3, WAV, M4A, OGG o FLAC."}), 400
+    audio_id = str(uuid.uuid4())[:8]
+    dest_dir = AUDIO_DIR / audio_id
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / ("audio" + ext)
+    f.save(dest)
+    if dest.stat().st_size > oa.MAX_BYTES:
+        dest.unlink()
+        return jsonify({"ok": False, "message": "El audio es demasiado grande (máximo 100 MB)."}), 400
+    info = oa.probe_audio(dest)
+    if not info.get("ok"):
+        dest.unlink()
+        return jsonify({"ok": False, "message": "Ese archivo no es un audio válido. Sube un MP3 o WAV de voz."}), 400
+    segments, silences, total = oa.detect_silences(dest)
+    peaks = oa.waveform_peaks(dest)
+    c = _db()
+    c.execute("INSERT INTO audios(id,filename,original_name,path,duration,codec,size) VALUES(?,?,?,?,?,?,?)",
+              (audio_id, dest.name, f.filename, str(dest), info["duration"], info["codec"], info["size"]))
+    c.commit(); c.close()
+    return jsonify({"ok": True, "id": audio_id, "name": f.filename,
+                    "duration": round(info["duration"], 1), "codec": info["codec"],
+                    "segments": segments, "silences": len(silences),
+                    "waveform": peaks,
+                    "message": f"Audio listo: {info['duration']:.1f}s, {len(segments)} frases detectadas."})
+
+@app.route("/api/audio/<audio_id>/waveform")
+def api_audio_waveform(audio_id):
+    a = _get_audio(audio_id)
+    if not a:
+        return jsonify({"error": "audio no encontrado"}), 404
+    return jsonify({"waveform": oa.waveform_peaks(a["path"]), "duration": a["duration"]})
+
+@app.route("/api/audio/<audio_id>/play")
+def api_audio_play(audio_id):
+    a = _get_audio(audio_id)
+    if not a or not Path(a["path"]).exists():
+        return jsonify({"error": "audio no encontrado"}), 404
+    return send_file(a["path"], mimetype="audio/mpeg")
+
+@app.route("/api/audios")
+def api_audios():
+    c = _db(); rows = c.execute("SELECT * FROM audios ORDER BY created_at DESC").fetchall(); c.close()
+    return jsonify([dict(zip(["id", "filename", "original_name", "path", "duration", "codec", "size", "created_at"], r)) for r in rows])
+
+@app.route("/api/audio/<audio_id>", methods=["DELETE"])
+def api_audio_delete(audio_id):
+    a = _get_audio(audio_id)
+    if a:
+        try:
+            Path(a["path"]).unlink()
+        except Exception:
+            pass
+    c = _db(); c.execute("DELETE FROM audios WHERE id=?", (audio_id,)); c.commit(); c.close()
+    return jsonify({"ok": True, "message": "Audio eliminado de la biblioteca."})
+
+@app.route("/api/audio/<audio_id>/auto-script", methods=["POST"])
+def api_audio_auto_script(audio_id):
+    """Auto-guion desde MI audio: divide por silencios, transcribe cada
+    frase (Google gratis) y devuelve escenas con tiempos reales.
+    Si la transcripción falla, devuelve escenas temporizadas con texto
+    editable y source='timed-no-transcription' (sin inventar texto)."""
+    a = _get_audio(audio_id)
+    if not a:
+        return jsonify({"error": "audio no encontrado"}), 404
+    d = request.get_json(force=True, silent=True) or {}
+    n_scenes = int(d.get("scenes", 3) or 3)
+    title = d.get("title", "Mi video con mi audio")
+    segments, silences, total = oa.detect_silences(a["path"])
+    scene_segs = oa.split_segments(segments, n_scenes) if segments else []
+    if not scene_segs:
+        scene_segs = [{"start": 0.0, "end": round(a["duration"], 2), "duration": round(a["duration"], 2)}]
+    texts = oa.transcribe_segments(a["path"], scene_segs)
+    scenes, transcribed = [], 0
+    for i, seg in enumerate(scene_segs):
+        text = (texts[i] if texts else "") or ""
+        if text:
+            transcribed += 1
+        scenes.append({"n": i + 1,
+                       "heading": f"Escena {i+1}",
+                       "narration": text if text else f"[Escribe aquí lo que dices entre {seg['start']:.1f}s y {seg['end']:.1f}s]",
+                       "on_screen": (text[:60] if text else f"Escena {i+1}"),
+                       "visual": "Escena sincronizada con tu audio",
+                       "start": seg["start"], "end": seg["end"], "duration": seg["duration"]})
+    source = "own-audio-transcribed" if transcribed == len(scenes) else (
+        "own-audio-partial-transcription" if transcribed else "timed-no-transcription")
+    return jsonify({"title": title, "scenes": scenes, "source": source,
+                    "audio_id": audio_id, "duration": a["duration"],
+                    "transcribed": transcribed, "total_scenes": len(scenes)})
+
+@app.route("/api/upload/logo", methods=["POST"])
+def api_upload_logo():
+    f = request.files.get("logo")
+    if not f:
+        return jsonify({"ok": False, "message": "No se recibió ningún archivo"}), 400
+    dest = Path(config.UPLOADS_DIR) / "logo.png"
+    f.save(dest)
+    return jsonify({"ok": True, "message": "Logo guardado. Se mostrará en la esquina de los videos."})
+
+@app.route("/api/upload/image", methods=["POST"])
+def api_upload_image():
+    """Imagen de fondo propia para las escenas."""
+    f = request.files.get("image")
+    if not f or not f.filename:
+        return jsonify({"ok": False, "message": "No se recibió ninguna imagen"}), 400
+    ext = Path(f.filename).suffix.lower()
+    if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+        return jsonify({"ok": False, "message": "Sube una imagen JPG o PNG."}), 400
+    dest = IMAGE_DIR / (str(uuid.uuid4())[:8] + ext)
+    f.save(dest)
+    return jsonify({"ok": True, "path": str(dest), "message": "Imagen de fondo guardada."})
 
 @app.route("/api/test/openrouter", methods=["POST"])
 def api_test_or():
@@ -246,21 +535,11 @@ def api_test_tts():
 
 @app.route("/api/tts/sample/<voice>")
 def api_tts_sample(voice):
-    """Muestra de voz: genera un audio corto y lo sirve para escucharlo."""
     ok, path, dur, prov = synthesize("Hola, soy la voz de tu estudio de motion graphics. Así sonaré en tu video.",
                                      voice, "jobs/sample-voice.mp3")
     if not Path(path).exists():
         return jsonify({"error": "no se pudo generar la muestra"}), 500
     return send_file(path, mimetype="audio/mpeg")
-
-@app.route("/api/upload/logo", methods=["POST"])
-def api_upload_logo():
-    f = request.files.get("logo")
-    if not f:
-        return jsonify({"ok": False, "message": "No se recibió ningún archivo"}), 400
-    dest = Path(config.UPLOADS_DIR) / "logo.png"
-    f.save(dest)
-    return jsonify({"ok": True, "message": "Logo guardado. Se mostrará en la esquina de los videos."})
 
 # ---- Respaldo ----
 @app.route("/api/backup/status")
@@ -313,8 +592,9 @@ def api_test_backup():
 @app.route("/health")
 def health():
     import shutil
+    c = _db(); na = c.execute("SELECT COUNT(*) FROM audios").fetchone()[0]; c.close()
     return jsonify({"ok": True, "ffmpeg": bool(shutil.which("ffmpeg")), "jobs": len(JOBS),
-                    "backup": backup_svc.status().get("configured", False)})
+                    "audios": na, "backup": backup_svc.status().get("configured", False)})
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)

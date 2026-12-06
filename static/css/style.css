@@ -68,3 +68,10 @@ td,th{padding:8px;border-bottom:1px solid var(--line);text-align:left;vertical-a
  nav{justify-content:center}
 }
 @media(min-width:721px){.hero h1{font-size:42px}}
+
+/* v3: Mi audio */
+.dropzone{border:2px dashed var(--acc);border-radius:14px;padding:26px;text-align:center;cursor:pointer;background:rgba(6,182,212,.06);font-weight:600}
+.dropzone:hover{background:rgba(6,182,212,.14)}
+.audio-item{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:rgba(255,255,255,.03)}
+#waveCanvas{display:block;margin-top:10px}
+@media(max-width:640px){.grid,.grid3{grid-template-columns:1fr}.templates{grid-template-columns:1fr 1fr}}

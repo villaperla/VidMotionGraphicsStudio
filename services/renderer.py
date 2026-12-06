@@ -1,4 +1,5 @@
-"""Render MP4 real con Pillow + ffmpeg (sin MoviePy). v2: 14 estilos, 6 personajes."""
+"""Render MP4 real con Pillow + ffmpeg (sin MoviePy).
+v2: 14 estilos, 6 personajes. v3: audio propio, transiciones, imagen de fondo, SRT, miniatura."""
 import math, os, shutil, subprocess
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
@@ -110,10 +111,19 @@ def _draw_character(d, cx, cy, hr, character, accent, fg):
     d.rounded_rectangle([cx - int(hr * 1.1), cy + hr, cx + int(hr * 1.1), cy + int(hr * 3.2)],
                         radius=20, fill=robe)
 
-def draw_frame(W, H, scene, t, dur, style, title, character="predicador", logo_path=None):
+def draw_frame(W, H, scene, t, dur, style, title, character="predicador", logo_path=None, bg_image=None):
     pal = PALETTES.get(style, PALETTES["Neón"])
     bg, accent, accent2, fg = pal
     img = Image.new("RGB", (W, H), bg)
+    if bg_image is not None:
+        # Imagen de fondo propia: recortar al centro y oscurecer para que se lea el texto
+        bw, bh = bg_image.size
+        scale = max(W / bw, H / bh)
+        bg2 = bg_image.resize((int(bw * scale) + 1, int(bh * scale) + 1))
+        x = (bg2.width - W) // 2; y = (bg2.height - H) // 2
+        img = bg2.crop((x, y, x + W, y + H)).convert("RGB")
+        overlay = Image.new("RGBA", (W, H), bg + (150,))
+        img = Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
     d = ImageDraw.Draw(img, "RGBA")
     prog = t / dur if dur else 0
     cx, cy = W // 2, int(H * 0.38)
@@ -191,18 +201,43 @@ def _mix_music(narration_audio, total, out_audio):
                        capture_output=True, text=True)
     return str(out_audio) if r.returncode == 0 and Path(out_audio).exists() else str(narration_audio)
 
-def render_video(job_dir, script, scene_audios, durations, orientation="vertical",
-                 resolution="480p", style="Neón", fps=24, character="predicador",
-                 music=False, logo_path=None):
+def _load_bg(path, W, H):
+    if not path:
+        return None
+    try:
+        return Image.open(str(path)).convert("RGB")
+    except Exception:
+        return None
+
+def make_thumbnail(job_dir, script, W, H, style, title, character="predicador",
+                   logo_path=None, bg_image=None):
+    """Miniatura 1280x720 (o proporcional) desde la escena del título."""
     job_dir = Path(job_dir)
-    job_dir.mkdir(parents=True, exist_ok=True)
+    scene = script["scenes"][0] if script.get("scenes") else {"heading": title, "narration": title}
+    frame = draw_frame(W, H, scene, 0.5, 2.0, style, title, character=character,
+                       logo_path=logo_path, bg_image=bg_image)
+    thumb = frame.resize((1280, 720)) if W != 1280 or H != 720 else frame
+    out = job_dir / "thumbnail.jpg"
+    thumb.save(out, "JPEG", quality=88)
+    return str(out)
+
+def write_srt(job_dir, script, offsets, durations):
+    """Subtítulos .srt con los tiempos medidos de cada escena."""
+    from services.own_audio import srt_content
+    times = []
+    for i, sc in enumerate(script["scenes"]):
+        times.append((offsets[i], offsets[i] + durations[i], sc.get("narration", "")))
+    out = Path(job_dir) / "subtitles.srt"
+    out.write_text(srt_content(times), encoding="utf-8")
+    return str(out)
+
+def _render_frames(job_dir, script, durations, audio, orientation, resolution,
+                   style, fps, character, logo_path, transition="fade", bg_path=None):
+    """Bucle de frames compartido por TTS y por audio propio.
+    transition: fade (fundido 0.5s entre escenas), slide (desliza) o zoom (Ken Burns, ya en draw_frame)."""
+    job_dir = Path(job_dir)
     W, H = dimensions(orientation, resolution)
     out_mp4 = job_dir / "video.mp4"
-    audio = job_dir / "audio.mp3"
-    concat_audio(scene_audios, audio, pause=0.5)
-    if music:
-        total_pre = sum(durations) + 0.5 * (len(durations) - 1)
-        audio = Path(_mix_music(audio, total_pre, job_dir / "audio_mix.mp3"))
     ff = ffmpeg_exe()
     total = sum(durations) + 0.5 * (len(durations) - 1)
     cmd = [ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps),
@@ -211,6 +246,7 @@ def render_video(job_dir, script, scene_audios, durations, orientation="vertical
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     title = script.get("title", "Video")
     scenes = script["scenes"]
+    bg_image = _load_bg(bg_path, W, H)
     offsets = []
     acc = 0.0
     for dur in durations:
@@ -223,8 +259,23 @@ def render_video(job_dir, script, scene_audios, durations, orientation="vertical
         for i, off in enumerate(offsets):
             if t >= off:
                 si = i
-        frame = draw_frame(W, H, scenes[si], t - offsets[si], durations[si], style, title,
-                           character=character, logo_path=logo_path)
+        lt = t - offsets[si]
+        frame = draw_frame(W, H, scenes[si], lt, durations[si], style, title,
+                           character=character, logo_path=logo_path, bg_image=bg_image)
+        # Transición en los primeros 0.5s de cada escena (excepto la primera)
+        if si > 0 and lt < 0.5 and transition in ("fade", "slide"):
+            prev = draw_frame(W, H, scenes[si - 1], durations[si - 1], durations[si - 1],
+                              style, title, character=character, logo_path=logo_path,
+                              bg_image=bg_image)
+            a = lt / 0.5
+            if transition == "fade":
+                frame = Image.blend(prev, frame, a)
+            else:  # slide: la nueva escena entra desde la derecha
+                shift = int(W * (1 - a))
+                canvas = Image.new("RGB", (W, H))
+                canvas.paste(prev, (shift - W, 0))
+                canvas.paste(frame, (shift, 0))
+                frame = canvas
         try:
             proc.stdin.write(frame.tobytes())
         except BrokenPipeError:
@@ -237,7 +288,55 @@ def render_video(job_dir, script, scene_audios, durations, orientation="vertical
     rc = proc.wait(timeout=600)
     if rc != 0:
         raise RuntimeError(f"ffmpeg falló: {err.decode(errors='ignore')[-2000:]}")
-    return str(out_mp4), total
+    thumb = make_thumbnail(job_dir, script, W, H, style, title, character=character,
+                           logo_path=logo_path, bg_image=bg_image)
+    srt = write_srt(job_dir, script, offsets, durations)
+    return str(out_mp4), total, thumb, srt
+
+def render_video(job_dir, script, scene_audios, durations, orientation="vertical",
+                 resolution="480p", style="Neón", fps=24, character="predicador",
+                 music=False, logo_path=None, transition="fade", background_image=None):
+    job_dir = Path(job_dir)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    audio = job_dir / "audio.mp3"
+    concat_audio(scene_audios, audio, pause=0.5)
+    if music:
+        total_pre = sum(durations) + 0.5 * (len(durations) - 1)
+        audio = Path(_mix_music(audio, total_pre, job_dir / "audio_mix.mp3"))
+    out, total, thumb, srt = _render_frames(job_dir, script, durations, audio,
+                                            orientation, resolution, style, fps,
+                                            character, logo_path, transition,
+                                            background_image)
+    return out, total
+
+def render_video_own_audio(job_dir, script, own_audio_path, segments,
+                           orientation="vertical", resolution="480p", style="Neón",
+                           fps=24, character="predicador", music=False, logo_path=None,
+                           transition="fade", background_image=None):
+    """Render con el audio PROPIO del usuario, ya procesado (normalizado /
+    velocidad). segments: [{"start","end","duration"}] alineados con las
+    escenas del guion. Corta cada trozo con ffmpeg y lo concatena con
+    pausas de 0.5s entre escenas, igual que en TTS, así el video queda
+    sincronizado con el reloj real del audio."""
+    from services.own_audio import extract_segment
+    job_dir = Path(job_dir)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    clips, durations = [], []
+    for i, seg in enumerate(segments):
+        dest = job_dir / f"own_scene{i+1}.mp3"
+        if not extract_segment(own_audio_path, seg["start"], seg["duration"], dest):
+            raise RuntimeError(f"No se pudo cortar el audio de la escena {i+1}")
+        clips.append(str(dest)); durations.append(float(seg["duration"]))
+    audio = job_dir / "audio.mp3"
+    concat_audio(clips, audio, pause=0.5)
+    if music:
+        total_pre = sum(durations) + 0.5 * (len(durations) - 1)
+        audio = Path(_mix_music(audio, total_pre, job_dir / "audio_mix.mp3"))
+    out, total, thumb, srt = _render_frames(job_dir, script, durations, audio,
+                                            orientation, resolution, style, fps,
+                                            character, logo_path, transition,
+                                            background_image)
+    return out, total, thumb, srt
 
 def probe(path):
     try:
