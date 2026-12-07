@@ -25,6 +25,18 @@ def init_db():
         publish_at TEXT, status TEXT DEFAULT 'pending', message TEXT DEFAULT '',
         created_at TEXT DEFAULT (datetime('now')) )""")
     # v3: columnas nuevas en jobs (migración suave si la BD ya existe)
+    # v5: proyectos (wizard + Estudio/Editor). El guion y la configuración
+    # se guardan como JSON; compatible con el respaldo local/Supabase
+    # existente (los jobs siguen siendo la unidad de video renderizado).
+    c.execute("""CREATE TABLE IF NOT EXISTS projects(
+        id TEXT PRIMARY KEY, title TEXT, description TEXT, type TEXT, style TEXT,
+        orientation TEXT, resolution TEXT, voice TEXT, character TEXT,
+        scenes_count INTEGER DEFAULT 3, script_json TEXT DEFAULT '{}',
+        audio_id TEXT, audio_mode TEXT DEFAULT 'tts', speed REAL DEFAULT 1.0,
+        transition TEXT DEFAULT 'fade', background_image TEXT,
+        music INTEGER DEFAULT 0, intro_outro INTEGER DEFAULT 0,
+        last_job_id TEXT, created_at TEXT DEFAULT (datetime('now')),
+        updated_at TEXT DEFAULT (datetime('now')) )""")
     for col, ddl in (
         ("audio_id", "TEXT"), ("audio_mode", "TEXT DEFAULT 'tts'"),
         ("transition", "TEXT DEFAULT 'fade'"), ("speed", "REAL DEFAULT 1.0"),

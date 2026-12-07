@@ -1,4 +1,8 @@
-"""Motion Graphics Studio v4 — Flask app completa.
+"""Motion Graphics Studio v5 — Flask app completa.
+v5: Proyectos con IA (wizard 5 pasos), Estudio/Editor por escenas,
+Editar con IA (OpenRouter o editor local por reglas), render remasterizado
+(fondo animado, personaje que habla, karaoke cinético, escenas literales).
+v4: OpenRouter corregido, Estudio en 3 pasos, imágenes de muestra.
 v4: OpenRouter corregido (guardar/probar token, limpieza de espacios,
 formulario anidado que impedía guardar), Estudio en 3 pasos, imágenes de
 muestra en las 12 plantillas (generadas con Pillow, sin internet).
@@ -22,6 +26,8 @@ from services.renderer import render_video, render_video_own_audio, probe
 from services.facebook import publish_video, test_page, list_videos
 from services import backup as backup_svc
 from services import own_audio as oa
+from services.ai_edit import apply_ai_edit
+import copy
 
 app = Flask(__name__)
 app.secret_key = config.SECRET_KEY
@@ -54,6 +60,24 @@ def _get_audio(audio_id):
     if not r:
         return None
     return dict(zip(["id", "filename", "original_name", "path", "duration", "codec", "size", "created_at"], r))
+
+PROJECT_KEYS = ["id","title","description","type","style","orientation","resolution","voice","character","scenes_count","script_json","audio_id","audio_mode","speed","transition","background_image","music","intro_outro","last_job_id","created_at","updated_at"]
+def _project_row(r):
+    d = dict(zip(PROJECT_KEYS, r))
+    try: d["script"] = json.loads(d.get("script_json") or "{}") or {}
+    except Exception: d["script"] = {}
+    d.pop("script_json", None)
+    return d
+def _get_project(pid):
+    c=_db(); r=c.execute("SELECT * FROM projects WHERE id=?", (pid,)).fetchone(); c.close()
+    return _project_row(r) if r else None
+def _save_project(p):
+    c=_db()
+    c.execute("""INSERT INTO projects(id,title,description,type,style,orientation,resolution,voice,character,scenes_count,script_json,audio_id,audio_mode,speed,transition,background_image,music,intro_outro,last_job_id,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'))
+      ON CONFLICT(id) DO UPDATE SET title=excluded.title,description=excluded.description,type=excluded.type,style=excluded.style,orientation=excluded.orientation,resolution=excluded.resolution,voice=excluded.voice,character=excluded.character,scenes_count=excluded.scenes_count,script_json=excluded.script_json,audio_id=excluded.audio_id,audio_mode=excluded.audio_mode,speed=excluded.speed,transition=excluded.transition,background_image=excluded.background_image,music=excluded.music,intro_outro=excluded.intro_outro,last_job_id=excluded.last_job_id,updated_at=datetime('now')""",
+      (p["id"], p.get("title","Proyecto sin título"), p.get("description",""), p.get("type","devocional"), p.get("style","Neón"), p.get("orientation","vertical"), p.get("resolution","480p"), p.get("voice","es-MX-JorgeNeural"), p.get("character","predicador"), int(p.get("scenes_count",3) or 3), json.dumps(p.get("script") or {}, ensure_ascii=False), p.get("audio_id"), p.get("audio_mode","tts"), float(p.get("speed",1.0) or 1.0), p.get("transition","fade"), p.get("background_image"), int(bool(p.get("music"))), int(bool(p.get("intro_outro"))), p.get("last_job_id")))
+    c.commit(); c.close()
 
 def run_job(job_id, payload):
     job_dir = Path(config.JOBS_DIR) / job_id
@@ -236,8 +260,10 @@ threading.Thread(target=_scheduler_loop, daemon=True).start()
 def index():
     c = _db(); audios = c.execute("SELECT * FROM audios ORDER BY created_at DESC").fetchall(); c.close()
     audios = [dict(zip(["id", "filename", "original_name", "path", "duration", "codec", "size", "created_at"], r)) for r in audios]
+    c2 = _db(); prows = c2.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall(); c2.close()
+    projects = [_project_row(r) for r in prows]
     return render_template("index.html", voices=VOICES, styles=config.STYLES, types=config.TYPES,
-                           templates=config.TEMPLATES, characters=config.CHARACTERS, audios=audios)
+                           templates=config.TEMPLATES, characters=config.CHARACTERS, audios=audios, projects=projects)
 
 @app.route("/library")
 def library():
@@ -301,6 +327,88 @@ def automation():
         c.commit()
     rows = c.execute("SELECT * FROM automation ORDER BY id DESC").fetchall(); c.close()
     return render_template("automation.html", rows=rows, styles=config.STYLES, types=config.TYPES, voices=VOICES)
+
+# ---- PROYECTOS v5 ----
+@app.route("/api/projects")
+def api_projects():
+    c=_db(); rows=c.execute("SELECT * FROM projects ORDER BY updated_at DESC").fetchall(); c.close()
+    return jsonify([_project_row(r) for r in rows])
+
+@app.route("/api/projects", methods=["POST"])
+def api_project_create():
+    d=request.get_json(force=True)
+    pid=str(uuid.uuid4())[:8]
+    api_key=get_setting("openrouter_api_key", os.environ.get("OPENROUTER_API_KEY",""))
+    model=get_setting("openrouter_model", config.OPENROUTER_MODEL)
+    script=generate_script(api_key, model, d.get("title","Proyecto sin título"), d.get("description",""),
+                           d.get("type","devocional"), d.get("style","Neón"), int(d.get("scenes",3) or 3))
+    proj={"id":pid,"title":d.get("title","Proyecto sin título"),"description":d.get("description",""),
+          "type":d.get("type","devocional"),"style":d.get("style","Neón"),
+          "orientation":d.get("orientation","vertical"),"resolution":d.get("resolution","480p"),
+          "voice":d.get("voice","es-MX-JorgeNeural"),"character":d.get("character","predicador"),
+          "scenes_count":int(d.get("scenes",3) or 3),"script":script,
+          "audio_id":d.get("audio_id"),"audio_mode":d.get("audio_mode","tts"),
+          "speed":float(d.get("speed",1.0) or 1.0),"transition":d.get("transition","fade"),
+          "background_image":d.get("background_image"),"music":bool(d.get("music")),"intro_outro":False}
+    _save_project(proj)
+    return jsonify(proj)
+
+@app.route("/api/projects/<pid>")
+def api_project_get(pid):
+    p=_get_project(pid)
+    return jsonify(p) if p else (jsonify({"error":"proyecto no encontrado"}),404)
+
+@app.route("/api/projects/<pid>", methods=["PUT"])
+def api_project_update(pid):
+    p=_get_project(pid)
+    if not p: return jsonify({"error":"proyecto no encontrado"}),404
+    d=request.get_json(force=True)
+    for k in ("title","description","type","style","orientation","resolution","voice","character","scenes_count","audio_id","audio_mode","speed","transition","background_image","music","intro_outro","last_job_id"):
+        if k in d: p[k]=d[k]
+    if "script" in d: p["script"]=d["script"]
+    if p.get("script"): p["scenes_count"]=len(p["script"].get("scenes",[])) or p.get("scenes_count",3)
+    _save_project(p)
+    return jsonify(p)
+
+@app.route("/api/projects/<pid>", methods=["DELETE"])
+def api_project_delete(pid):
+    c=_db(); c.execute("DELETE FROM projects WHERE id=?", (pid,)); c.commit(); c.close()
+    return jsonify({"ok":True})
+
+@app.route("/api/projects/<pid>/duplicate", methods=["POST"])
+def api_project_duplicate(pid):
+    p=_get_project(pid)
+    if not p: return jsonify({"error":"proyecto no encontrado"}),404
+    p["id"]=str(uuid.uuid4())[:8]; p["title"]=p["title"]+" (copia)"; p["script"]=copy.deepcopy(p.get("script") or {})
+    _save_project(p)
+    return jsonify(p)
+
+@app.route("/api/projects/<pid>/ai-edit", methods=["POST"])
+def api_project_ai_edit(pid):
+    p=_get_project(pid)
+    if not p: return jsonify({"error":"proyecto no encontrado"}),404
+    d=request.get_json(force=True)
+    api_key=get_setting("openrouter_api_key", os.environ.get("OPENROUTER_API_KEY",""))
+    model=get_setting("openrouter_model", config.OPENROUTER_MODEL)
+    updated, changes, source, error = apply_ai_edit(p, d.get("instruction",""), api_key, model)
+    if changes:
+        _save_project(updated)
+        return jsonify({"ok":True,"changes":changes,"source":source,"project":updated,"note":error or ""})
+    return jsonify({"ok":False,"changes":[],"source":source,"error":error or "Sin cambios."})
+
+@app.route("/api/projects/<pid>/generate", methods=["POST"])
+def api_project_generate(pid):
+    p=_get_project(pid)
+    if not p: return jsonify({"error":"proyecto no encontrado"}),404
+    payload=_payload_from({"title":p["title"],"description":p["description"],"type":p["type"],"style":p["style"],
+        "orientation":p["orientation"],"resolution":p["resolution"],"voice":p["voice"],"scenes":p["scenes_count"],
+        "character":p["character"],"music":p["music"],"intro_outro":p["intro_outro"],
+        "audio_mode":p["audio_mode"],"audio_id":p["audio_id"],"transition":p["transition"],
+        "speed":p["speed"],"background_image":p["background_image"]})
+    payload["script"]=p.get("script")
+    job_id=_new_job(payload)
+    p["last_job_id"]=job_id; _save_project(p)
+    return jsonify({"job_id":job_id,"project_id":pid})
 
 @app.route("/api/templates")
 def api_templates():
@@ -622,7 +730,7 @@ def api_test_backup():
 def health():
     import shutil
     c = _db(); na = c.execute("SELECT COUNT(*) FROM audios").fetchone()[0]; c.close()
-    return jsonify({"ok": True, "ffmpeg": bool(shutil.which("ffmpeg")), "jobs": len(JOBS),
+    return jsonify({"ok": True, "version": "v5", "ffmpeg": bool(shutil.which("ffmpeg")), "jobs": len(JOBS),
                     "audios": na, "backup": backup_svc.status().get("configured", False)})
 
 if __name__ == "__main__":

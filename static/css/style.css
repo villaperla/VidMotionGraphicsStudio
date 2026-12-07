@@ -84,3 +84,9 @@ details.adv summary{cursor:pointer;font-weight:700}
 .audio-item{border:1px solid var(--line);border-radius:12px;padding:12px;margin:10px 0;background:rgba(255,255,255,.03)}
 #waveCanvas{display:block;margin-top:10px}
 @media(max-width:640px){.grid,.grid3{grid-template-columns:1fr}.templates{grid-template-columns:1fr 1fr}}
+
+/* v5: proyectos, wizard y Estudio */
+.wiz-step{margin-top:10px}
+.project-card{min-height:180px}
+#projectsGrid .tpl{cursor:default}
+#projectsGrid .tpl:hover{transform:none}

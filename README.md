@@ -1,4 +1,19 @@
-# 🎬 Motion Graphics Studio v4 — SÚPER AVANZADO + MI AUDIO
+# 🎬 Motion Graphics Studio v5 — REMASTER
+
+## Novedades de la v5 (vs v4)
+- **📁 Proyectos con IA:** la página principal es la lista de proyectos (crear, abrir, duplicar, eliminar). Cada proyecto guarda título, descripción, guion, formato, audio, plantilla, estilo y presentador en SQLite local (`data/studio.db`, tabla `projects`).
+- **🧭 Wizard en 5 pasos:** 1 Idea (título + descripción, la IA propone el guion), 2 Formato (vertical 9:16 / horizontal 16:9 / cuadrado 1:1, 480p/720p/1080p), 3 Audio (tu MP3/WAV, grabar nota de voz, o TTS gratis; onda y duración; sincronización por pausas reales), 4 Plantilla y estilo (las 12 plantillas v4 con imagen) + personaje presentador, 5 Revisar → entra al Estudio. Se puede volver atrás sin perder nada.
+- **🎬 Estudio / Editor:** editor visual por escenas (texto, título, texto en pantalla, animación de entrada por escena), karaoke frase por frase, botón Generar video con progreso real.
+- **✨ Editar con IA:** caja "Editar con IA — describe qué quieres cambiar". Con token OpenRouter, la IA interpreta el cambio y devuelve operaciones validadas; sin token, un editor local por reglas aplica cambios reales (texto, estilo, velocidad, personaje, animación, añadir/quitar escena). Siempre muestra qué cambió; nunca inventa un cambio no aplicado.
+- **🎨 Render remasterizado:** fondo degradado animado + partículas en movimiento, zoom Ken Burns, lower-thirds, karaoke cinético palabra por palabra (la palabra actual crece y se pone dorada), transiciones, y personajes presentadores que hablan: boca que se abre/cierra al hablar, parpadeo y gestos con el brazo. Escenas literales ampliadas: mesa, libro/Biblia, sol, iglesia, corazón, cruz, pan/comida, agua, fuego, flor, balón, música, regalo, casa, estrella y manos/oración se dibujan según lo que dice la narración.
+- Se mantiene todo lo de v3/v4: mi audio con silencedetect y pausas 0.5s, karaoke con tiempos reales, .srt, miniatura, imagen de fondo propia, velocidad, lotes, Administración con OpenRouter (botón único Guardar y probar, sin token en el código), respaldo Supabase opcional y publicación programada en Facebook.
+
+## Límites honestos de v5
+- Los personajes son dibujados animados (Pillow), no video real de personas: hablan con boca, parpadeo y gestos, pero no son actores reales.
+- Editar con IA sin token solo entiende instrucciones concretas por reglas (ver ejemplos en el Estudio); con token, OpenRouter interpreta cambios más libres, pero solo se aplican operaciones validadas.
+- Render gratis / Colab: usa 480p/720p para pruebas; 1080p solo para videos cortos.
+
+# 🎬 Motion Graphics Studio v5 — REMASTER + MI AUDIO
 
 ## Novedades de la v4 (vs v3)
 - **🔑 OpenRouter corregido:** había un `<form>` anidado en Administración que cerraba el formulario principal antes del botón "Guardar todo" (guardar no hacía nada), y el botón "Probar" enviaba un cuerpo vacío sin el token pegado (siempre decía que faltaba el token). Ahora: un solo formulario, botón "Guardar y probar", el test usa el token escrito, los tokens se limpian de espacios al guardar, y los errores son claros (401 token inválido, 402 sin créditos, 404 modelo no existe). Estado visible: "Token guardado (…XXXX)" o "Sin token".
