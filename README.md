@@ -1,4 +1,12 @@
-# 🎬 Motion Graphics Studio v3 — SÚPER AVANZADO + MI AUDIO
+# 🎬 Motion Graphics Studio v4 — SÚPER AVANZADO + MI AUDIO
+
+## Novedades de la v4 (vs v3)
+- **🔑 OpenRouter corregido:** había un `<form>` anidado en Administración que cerraba el formulario principal antes del botón "Guardar todo" (guardar no hacía nada), y el botón "Probar" enviaba un cuerpo vacío sin el token pegado (siempre decía que faltaba el token). Ahora: un solo formulario, botón "Guardar y probar", el test usa el token escrito, los tokens se limpian de espacios al guardar, y los errores son claros (401 token inválido, 402 sin créditos, 404 modelo no existe). Estado visible: "Token guardado (…XXXX)" o "Sin token".
+- **🧭 Estudio en 3 pasos:** 1) Título + descripción, 2) plantilla y estilo, 3) crea el video. El video se crea siempre: con OpenRouter si el token es válido, con guion local si no lo hay.
+- **🖼️ Imágenes de muestra:** cada una de las 12 plantillas tiene su imagen en `static/img/templates/<id>.jpg`, generada con Pillow (sin internet). Si faltan, la app las regenera sola al arrancar (`tools/make_template_images.py`).
+- **Modelo OpenRouter:** campo con lista de modelos recomendados, por defecto `openai/gpt-4o-mini`.
+
+## Novedades de la v3 (vs v2)
 
 Web moderna en **Python + Flask** para crear videos motion graphics de todo
 tipo: devocional, noticia, promo, historia, motivacional, tutorial, música,

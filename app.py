@@ -1,4 +1,7 @@
-"""Motion Graphics Studio v3 — Flask app completa.
+"""Motion Graphics Studio v4 — Flask app completa.
+v4: OpenRouter corregido (guardar/probar token, limpieza de espacios,
+formulario anidado que impedía guardar), Estudio en 3 pasos, imágenes de
+muestra en las 12 plantillas (generadas con Pillow, sin internet).
 v3: MI AUDIO propio (subir antes de crear el video, sincronizado con el
 audio real: pausas de 0.5s, detección de silencios, karaoke por reloj de
 audio), transcripción gratis, subtítulos SRT, miniatura, imagen de fondo,
@@ -68,6 +71,8 @@ def run_job(job_id, payload):
                                      payload.get("type", "devocional"), payload.get("style", "Neón"),
                                      int(payload.get("scenes", 3)))
             _log(job_id, f"Guion listo ({script['source']}): {len(script['scenes'])} escenas.")
+            if script.get("openrouter_error"):
+                _log(job_id, f"OpenRouter falló, usando guion local: {script['openrouter_error']}")
         JOBS[job_id]["script"] = script
         transition = payload.get("transition", "fade")
         bg_image = payload.get("background_image") or None
@@ -253,11 +258,21 @@ def admin():
             return redirect(url_for("admin"))
         return render_template("admin.html", error="Usuario o contraseña incorrectos", logged=False, settings={}, backup={})
     if request.method == "POST" and session.get("admin"):
+        # BUG CORREGIDO (v4): antes se guardaba el valor tal cual (con los
+        # espacios que se cuelan al pegar el token -> 401) y el botón
+        # "Guardar todo" estaba fuera del formulario por un <form> anidado
+        # en la plantilla, así que guardar no hacía nada. Ahora se limpian
+        # los valores y el token vacío borra el guardado a propósito.
         for k in ("openrouter_api_key", "openrouter_model", "facebook_page_id", "facebook_page_access_token",
                   "tts_provider", "default_resolution", "default_orientation", "admin_password",
                   "supabase_url", "supabase_key", "studio_url", "watermark_text"):
-            if k in request.form and request.form[k] != "":
-                set_setting(k, request.form[k])
+            if k in request.form:
+                v = request.form[k].strip()
+                if k == "admin_password":
+                    if v:
+                        set_setting(k, v)
+                else:
+                    set_setting(k, v)
         try:
             backup_svc.sync_settings()
         except Exception:
@@ -268,8 +283,11 @@ def admin():
             "supabase_key", "studio_url", "watermark_text")
     settings = {k: get_setting(k, "") for k in keys}
     settings["openrouter_model"] = settings["openrouter_model"] or config.OPENROUTER_MODEL
+    _or_key = get_setting("openrouter_api_key", "").strip()
     return render_template("admin.html", logged=session.get("admin", False), settings=settings,
-                           error=None, backup=backup_svc.status())
+                           error=None, backup=backup_svc.status(),
+                           openrouter_configured=bool(_or_key),
+                           openrouter_last4=_or_key[-4:] if _or_key else "")
 
 @app.route("/automation", methods=["GET", "POST"])
 def automation():
@@ -514,10 +532,21 @@ def api_upload_image():
 @app.route("/api/test/openrouter", methods=["POST"])
 def api_test_or():
     d = request.get_json(force=True, silent=True) or {}
-    key = d.get("api_key") or get_setting("openrouter_api_key", "")
-    model = d.get("model") or get_setting("openrouter_model", config.OPENROUTER_MODEL)
+    # El test usa el token que el usuario acaba de pegar (body) y si no
+    # viene, el guardado. Antes el front enviaba {} y el test siempre leía
+    # solo el guardado, por eso "pegaba el token y no le dejaba probar".
+    from services.openrouter import clean_key, clean_model
+    key = clean_key(d.get("api_key") or get_setting("openrouter_api_key", ""))
+    model = clean_model(d.get("model") or get_setting("openrouter_model", config.OPENROUTER_MODEL))
     ok, msg = or_test(key, model)
-    return jsonify({"ok": ok, "message": msg})
+    return jsonify({"ok": ok, "message": msg, "model": model})
+
+@app.route("/api/admin/openrouter-status")
+def api_or_status():
+    """¿Hay token guardado? Solo devuelve si está configurado y sus últimos 4 caracteres."""
+    key = get_setting("openrouter_api_key", "").strip()
+    return jsonify({"configured": bool(key), "last4": key[-4:] if key else "",
+                    "model": get_setting("openrouter_model", config.OPENROUTER_MODEL) or config.OPENROUTER_MODEL})
 
 @app.route("/api/test/facebook", methods=["POST"])
 def api_test_fb():

@@ -137,6 +137,9 @@ document.addEventListener('DOMContentLoaded',()=>{
  }
  function showScenes(script){
   currentScript=script;
+  const warn=document.getElementById('scriptWarn');
+  if(script.openrouter_error){ warn.textContent='⚠️ OpenRouter no respondió ('+script.openrouter_error+'). Guion local usado: el video se crea igual. Revisa tu token en Administración.'; warn.classList.remove('hidden'); }
+  else if(warn){ warn.classList.add('hidden'); }
   const box=document.getElementById('scriptBox'); box.classList.remove('hidden');
   const list=document.getElementById('sceneList'); list.innerHTML='';
   script.scenes.forEach((sc,i)=>{

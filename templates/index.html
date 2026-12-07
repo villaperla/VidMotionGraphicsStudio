@@ -1,23 +1,45 @@
 {% extends "base.html" %}{% block content %}
 <div class="hero">
 <h1>Crea videos motion graphics profesionales</h1>
-<p>Describe tu idea, o sube tu propio audio y el video se sincroniza con tu voz. La IA de OpenRouter escribe el guion, la voz gratis lo narra, y ffmpeg lo renderiza en MP4, listo para Reels, TikTok, YouTube y Facebook.</p>
+<p>En 3 pasos: escribe el título y la descripción, elige una plantilla, y crea el video. Con IA si tienes token de OpenRouter, y con guion local si no lo tienes — el video se crea siempre.</p>
 </div>
 
-<div class="card"><h2>🎨 Plantillas rápidas — toca una y listo</h2>
-<p class="sub">12 plantillas de todos los tipos: devocional, noticia, promo, historia, motivacional, tutorial, música, cumpleaños, negocio, educativo, deportes y cocina.</p>
+<form id="genForm">
+<!-- PASO 1 -->
+<div class="card step"><span class="step-num">1</span><h2>Tu idea: título y descripción</h2>
+<p class="sub">Cuanto más detallada la descripción, mejor sale el guion y las escenas. También puedes tocar una plantilla abajo y se rellena solo.</p>
+<label>Título del video <input name="title" required placeholder="Ej. Tu cuerpo es templo del Espíritu Santo"></label>
+<label>Descripción detallada <textarea name="description" rows="4" required placeholder="Describe con detalle qué debe decir y mostrar el video, escena por escena…"></textarea></label>
+</div>
+
+<!-- PASO 2 -->
+<div class="card step"><span class="step-num">2</span><h2>Elige una plantilla y un estilo</h2>
+<p class="sub">Toca una plantilla: rellena el título, la descripción, el tipo, el estilo y la voz. Luego puedes cambiar lo que quieras en el paso 1.</p>
 <div class="templates" id="tplGrid">
 {% for t in templates %}
 <div class="tpl" data-tpl='{{ t | tojson }}'>
+<img src="{{ t.image }}" alt="Muestra: {{ t.name }}" loading="lazy" onerror="this.style.display='none'">
 <div class="emoji">{{ t.emoji }}</div><h3>{{ t.name }}</h3><p>{{ t.description }}</p>
 <span class="tag">{{ t.type }}</span><span class="tag">{{ t.style }}</span><span class="tag">{{ t.orientation }}</span><span class="tag">{{ t.resolution }}</span>
 </div>
 {% endfor %}
-</div></div>
+</div>
+<div class="grid">
+<label>Tipo <select name="type">{% for t in types %}<option>{{t}}</option>{% endfor %}</select></label>
+<label>Estilo visual <select name="style">{% for s in styles %}<option>{{s}}</option>{% endfor %}</select></label>
+<label>Orientación <select name="orientation"><option value="vertical">Vertical 9:16 (Reels / TikTok)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option><option value="cuadrado">Cuadrado 1:1 (Feed)</option></select></label>
+<label>Resolución <select name="resolution"><option>480p</option><option selected>720p</option><option>1080p</option></select></label>
+<label>Personaje <select name="character">{% for c,n in characters %}<option value="{{c}}">{{n}}</option>{% endfor %}</select></label>
+<label>Voz gratis <select name="voice" id="voiceSel">{% for v,n in voices %}<option value="{{v}}">{{n}}</option>{% endfor %}</select></label>
+<label>N.º de escenas <input type="number" name="scenes" value="3" min="2" max="8"></label>
+</div>
+<button type="button" id="voiceBtn" class="btn-ghost btn">🔊 Escuchar esta voz</button>
+<audio id="voiceAudio" controls class="hidden" style="width:100%;margin-top:8px"></audio>
+</div>
 
 <!-- v3: MI AUDIO -->
-<div class="card" id="audioCard"><h2>🎙️ Mi audio — sube tu propia voz antes de crear el video</h2>
-<p class="sub">Sube tu narración grabada (MP3, WAV, M4A u OGG, máx. 100 MB) y el video se sincroniza con tu audio real: detecta tus pausas (0.5s), divide en escenas y el karaoke sigue tu voz. También puedes grabar una nota de voz aquí mismo.</p>
+<div class="card" id="audioCard"><h2>🎙️ Mi audio — opcional, sube tu propia voz</h2>
+<p class="sub">Sube tu narración grabada (MP3, WAV, M4A u OGG, máx. 100 MB) y el video se sincroniza con tu audio real: detecta tus pausas (0.5s), divide en escenas y el karaoke sigue tu voz. También puedes grabar una nota de voz aquí mismo. Si no subes audio, el video usa la voz gratis.</p>
 <div id="dropZone" class="dropzone">📁 Arrastra tu audio aquí o <u>haz clic para elegirlo</u>
 <input type="file" id="audioFile" accept="audio/*,.m4a,.ogg,.flac" class="hidden"></div>
 <div class="grid3">
@@ -40,44 +62,35 @@
 {% else %}<p class="sub">Aún no hay audios guardados. Sube el primero arriba y quedará aquí para reutilizarlo en otros videos.</p>{% endif %}
 </div></div>
 
-<form id="genForm" class="card">
-<h2>✍️ Tu video</h2>
-<label>Título del video <input name="title" required placeholder="Ej. Tu cuerpo es templo del Espíritu Santo"></label>
-<label>Descripción detallada <textarea name="description" rows="4" required placeholder="Describe con detalle qué debe decir y mostrar el video, escena por escena…"></textarea></label>
+<!-- PASO 3 -->
+<div class="card step"><span class="step-num">3</span><h2>Crea tu video</h2>
+<p class="sub">Pulsa el botón grande y listo: el guion se genera (con OpenRouter si tienes token, si no con guion local), la voz lo narra y se renderiza el MP4.</p>
 <div class="card" style="margin:12px 0"><b>🔊 Voz del video</b>
 <label class="check"><input type="radio" name="audio_mode" value="own" id="modeOwn" disabled> Usar MI audio (sube uno arriba primero)</label>
-<label class="check"><input type="radio" name="audio_mode" value="tts" checked> Usar voz gratis (TTS) — sin subir audio</label>
+<label class="check"><input type="radio" name="audio_mode" value="tts" checked> Usar voz gratis (TTS) — sin subir audio</label></div>
+<details class="adv"><summary>⚙️ Opciones avanzadas</summary>
 <div class="grid">
 <label>Velocidad de mi audio <select name="speed"><option value="0.75">0.75× más lento</option><option value="1" selected>1× normal</option><option value="1.25">1.25× más rápido</option></select></label>
 <label>Transición entre escenas <select name="transition"><option value="fade" selected>Fundido (fade)</option><option value="slide">Deslizante (slide)</option><option value="zoom">Zoom (Ken Burns)</option></select></label>
-</div>
-<div class="grid3">
-<label class="check"><input type="checkbox" name="normalize" value="1" checked> 🔊 Normalizar volumen de mi audio</label>
-<label class="check"><input type="checkbox" name="trim_silence" value="1"> ✂️ Quitar silencio del inicio/fin</label>
-</div></div>
-<div class="grid">
-<label>Tipo <select name="type">{% for t in types %}<option>{{t}}</option>{% endfor %}</select></label>
-<label>Estilo visual <select name="style">{% for s in styles %}<option>{{s}}</option>{% endfor %}</select></label>
-<label>Orientación <select name="orientation"><option value="vertical">Vertical 9:16 (Reels / TikTok)</option><option value="horizontal">Horizontal 16:9 (YouTube)</option><option value="cuadrado">Cuadrado 1:1 (Feed)</option></select></label>
-<label>Resolución <select name="resolution"><option>480p</option><option selected>720p</option><option>1080p</option></select></label>
-<label>Personaje <select name="character">{% for c,n in characters %}<option value="{{c}}">{{n}}</option>{% endfor %}</select></label>
-<label>Voz gratis <select name="voice" id="voiceSel">{% for v,n in voices %}<option value="{{v}}">{{n}}</option>{% endfor %}</select></label>
-<label>N.º de escenas <input type="number" name="scenes" value="3" min="2" max="8"></label>
 <label>Logo / marca de agua <input type="file" id="logoFile" accept="image/*"></label>
 <label>Imagen de fondo propia <input type="file" id="bgFile" accept="image/*"></label>
 </div>
 <div class="grid3">
+<label class="check"><input type="checkbox" name="normalize" value="1" checked> 🔊 Normalizar volumen de mi audio</label>
+<label class="check"><input type="checkbox" name="trim_silence" value="1"> ✂️ Quitar silencio del inicio/fin</label>
 <label class="check"><input type="checkbox" name="music" value="1"> 🎵 Música de fondo</label>
 <label class="check"><input type="checkbox" name="intro_outro" value="1" checked> 🎬 Intro y outro (solo con voz TTS)</label>
 <label class="check"><input type="checkbox" id="editScenes" value="1"> ✏️ Editar escenas antes de renderizar</label>
 </div>
-<button type="button" id="voiceBtn" class="btn-ghost btn">🔊 Escuchar esta voz</button>
-<audio id="voiceAudio" controls class="hidden" style="width:100%;margin-top:8px"></audio>
-<br><button type="submit">🚀 Crear video</button>
+</details>
+<br><button type="submit" class="big">🚀 Crear video</button>
+<p class="sub" id="genHint">Sin token de OpenRouter el video se crea igual, con guion local. Para usar la IA, pega tu token en <a href="/admin">Administración → OpenRouter</a>.</p>
+</div>
 </form>
 
 <div id="scriptBox" class="card hidden"><h2>✏️ Edita las escenas y luego renderiza</h2>
 <p class="sub">Cambia el título o la narración de cada escena. Con mi audio, cada escena muestra sus tiempos reales (inicio–fin). Cuando esté como quieres, pulsa “Renderizar con estas escenas”.</p>
+<p id="scriptWarn" class="hidden" style="color:#facc15"></p>
 <div id="sceneList"></div>
 <button id="renderEditedBtn" class="btn">🎬 Renderizar con estas escenas</button></div>
 

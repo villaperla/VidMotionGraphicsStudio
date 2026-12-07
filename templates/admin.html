@@ -8,34 +8,69 @@
 <label>Contraseña <input type="password" name="password"></label>
 <button>Entrar</button></form>
 {% else %}
-<form method="post" class="card"><h2>🔑 OpenRouter (IA)</h2>
-<p class="sub">Crea tu cuenta gratis en <a href="https://openrouter.ai" target="_blank">openrouter.ai</a> → Keys → Create Key. Pega tu token <b>sk-or-v1-…</b> aquí. Sin token, la app usa guion local.</p>
-<label>Token OpenRouter <input type="password" name="openrouter_api_key" value="{{ settings.openrouter_api_key }}" placeholder="sk-or-v1-…"></label>
-<label>Modelo <input name="openrouter_model" value="{{ settings.openrouter_model }}"></label>
-<button type="button" onclick="testOR()">Probar conexión OpenRouter</button> <span id="orMsg"></span>
-<script>async function testOR(){const r=await fetch('/api/test/openrouter',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();document.getElementById('orMsg').textContent=j.message;}</script>
+{# CORREGIDO v4: antes había un <form> anidado (importar respaldo) dentro de
+   este formulario, y su </form> cerraba el formulario principal: el botón
+   "Guardar todo" quedaba fuera y guardar no hacía nada. Ahora hay UN solo
+   formulario principal y el de importar es un formulario aparte, después. #}
+<form method="post" class="card" id="settingsForm"><h2>🔑 OpenRouter (IA)</h2>
+<p class="sub">Crea tu cuenta gratis en <a href="https://openrouter.ai" target="_blank">openrouter.ai</a> → Keys → Create Key. Pega tu token <b>sk-or-v1-…</b> aquí.</p>
+<p>Estado: {% if openrouter_configured %}<span class="badge ok">✅ Token guardado (…{{ openrouter_last4 }})</span>{% else %}<span class="badge warn">Sin token guardado — los videos usan guion local</span>{% endif %}</p>
+<label>Token OpenRouter <input type="password" name="openrouter_api_key" id="orKey" value="{{ settings.openrouter_api_key }}" placeholder="sk-or-v1-…" autocomplete="off"></label>
+<label>Modelo
+<input name="openrouter_model" id="orModel" list="orModels" value="{{ settings.openrouter_model }}">
+<datalist id="orModels">
+<option value="openai/gpt-4o-mini"></option>
+<option value="openai/gpt-4o"></option>
+<option value="meta-llama/llama-3.1-8b-instruct:free"></option>
+<option value="google/gemini-flash-1.5"></option>
+<option value="anthropic/claude-3.5-sonnet"></option>
+</datalist></label>
+<p class="sub">Pasos: 1) pega el token, 2) pulsa <b>Guardar y probar</b>. Si el token es válido verás “Conexión OK”. Sin token, la app usa guion local y los videos se crean igual.</p>
+<button type="button" id="saveTestOR">💾 Guardar y probar OpenRouter</button>
+<button type="button" onclick="testOR()">Probar con lo que hay escrito (sin guardar)</button>
+<span id="orMsg"></span>
+<script>
+async function postTest(url, body, msgId){
+  const el=document.getElementById(msgId); el.textContent='⏳ Probando…'; el.style.color='';
+  try{
+    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const j=await r.json(); el.textContent=(j.ok?'✅ ':'❌ ')+(j.message||'Sin respuesta'); el.style.color=j.ok?'#4ade80':'#f87171';
+    return j;
+  }catch(e){ el.textContent='❌ Error de red: '+e.message; el.style.color='#f87171'; }
+}
+async function testOR(){
+  const key=document.getElementById('orKey').value.trim();
+  const model=document.getElementById('orModel').value.trim();
+  if(!key){ document.getElementById('orMsg').textContent='❌ Falta el token: pégalo primero en el campo de arriba.'; document.getElementById('orMsg').style.color='#f87171'; return; }
+  await postTest('/api/test/openrouter',{api_key:key,model:model},'orMsg');
+}
+document.getElementById('saveTestOR').addEventListener('click',async()=>{
+  // Guarda primero con el formulario y luego prueba con el token guardado.
+  const fd=new FormData(document.getElementById('settingsForm'));
+  const r=await fetch('/admin',{method:'POST',body:fd});
+  if(r.ok){ await testOR(); document.getElementById('orMsg').textContent+=' (Token guardado.)'; }
+  else document.getElementById('orMsg').textContent='❌ No se pudo guardar. Recarga la página e inténtalo de nuevo.';
+});
+</script>
 
 <h2>📘 Facebook</h2>
 <p class="sub">Crea tu app en <a href="https://developers.facebook.com" target="_blank">developers.facebook.com</a>, permisos <b>pages_manage_posts</b> y <b>pages_read_engagement</b>. Genera el Page Access Token en Graph API Explorer.</p>
-<label>Page ID <input name="facebook_page_id" value="{{ settings.facebook_page_id }}"></label>
-<label>Page Access Token <input type="password" name="facebook_page_access_token" value="{{ settings.facebook_page_access_token }}"></label>
+<label>Page ID <input name="facebook_page_id" id="fbPage" value="{{ settings.facebook_page_id }}"></label>
+<label>Page Access Token <input type="password" name="facebook_page_access_token" id="fbTok" value="{{ settings.facebook_page_access_token }}"></label>
 <button type="button" onclick="testFB()">Probar página</button> <span id="fbMsg"></span>
-<script>async function testFB(){const r=await fetch('/api/test/facebook',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();document.getElementById('fbMsg').textContent=j.message;}</script>
+<script>async function testFB(){const pid=document.getElementById('fbPage').value.trim();const tok=document.getElementById('fbTok').value.trim();if(!pid||!tok){document.getElementById('fbMsg').textContent='❌ Falta el Page ID o el token.';return;}await postTest('/api/test/facebook',{page_id:pid,token:tok},'fbMsg');}</script>
 
 <h2>☁️ Respaldo en la nube — Supabase (gratis)</h2>
 <p class="sub">Crea tu cuenta gratis en <a href="https://supabase.com" target="_blank">supabase.com</a> → New project → en SQL Editor ejecuta el archivo <b>sql/supabase_schema.sql</b> → en Settings → API copia la <b>Project URL</b> y la <b>service_role key</b>. Guía completa: <b>README-BACKUP.md</b>. Sin esto, el respaldo local sigue funcionando.</p>
-<label>Supabase URL <input name="supabase_url" value="{{ settings.supabase_url }}" placeholder="https://xxxx.supabase.co"></label>
-<label>Supabase service_role key <input type="password" name="supabase_key" value="{{ settings.supabase_key }}" placeholder="eyJhbGciOi…"></label>
+<label>Supabase URL <input name="supabase_url" id="sbUrl" value="{{ settings.supabase_url }}" placeholder="https://xxxx.supabase.co"></label>
+<label>Supabase service_role key <input type="password" name="supabase_key" id="sbKey" value="{{ settings.supabase_key }}" placeholder="eyJhbGciOi…"></label>
 <button type="button" onclick="testBK()">Probar Supabase</button> <span id="bkMsg"></span>
-<script>async function testBK(){const r=await fetch('/api/test/backup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const j=await r.json();document.getElementById('bkMsg').textContent=j.message;}</script>
+<script>async function testBK(){const u=document.getElementById('sbUrl').value.trim();const k=document.getElementById('sbKey').value.trim();if(!u||!k){document.getElementById('bkMsg').textContent='❌ Falta la URL o la key de Supabase.';return;}await postTest('/api/test/backup',{url:u,key:k},'bkMsg');}</script>
 <p>Estado: {% if backup.configured %}<span class="badge ok">Configurado</span>{% else %}<span class="badge warn">No configurado</span>{% endif %} — {{ backup.message }}</p>
 <button type="button" id="backupNow">☁️ Respaldar ahora en Supabase</button>
 <button type="button" id="backupRestore" class="btn-ghost btn">↩️ Ver videos en la nube</button>
 <p id="backupMsg"></p>
 <p><a class="btn" href="/api/backup/export">⬇️ Descargar respaldo local (ZIP)</a></p>
-<form action="/api/backup/import" method="post" enctype="multipart/form-data" style="margin-top:10px">
-<label>Importar respaldo local (ZIP) <input type="file" name="file" accept=".zip"></label>
-<button>Importar respaldo</button></form>
 
 <h2>⚙️ Ajustes generales</h2>
 <label>URL pública del estudio (para la app Android) <input name="studio_url" value="{{ settings.studio_url }}" placeholder="https://tu-app.onrender.com"></label>
@@ -45,6 +80,10 @@
 <label>Orientación por defecto <input name="default_orientation" value="{{ settings.default_orientation }}" placeholder="vertical"></label>
 <label>Nueva contraseña de admin <input type="password" name="admin_password" placeholder="Dejar vacío para no cambiar"></label>
 <button>💾 Guardar todo</button></form>
+
+<form action="/api/backup/import" method="post" enctype="multipart/form-data" class="card" style="margin-top:10px">
+<label>Importar respaldo local (ZIP) <input type="file" name="file" accept=".zip"></label>
+<button>Importar respaldo</button></form>
 <p><a href="/admin">Cerrar sesión</a> (borra la cookie del navegador)</p>
 {% endif %}
 {% endblock %}

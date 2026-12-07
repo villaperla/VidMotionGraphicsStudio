@@ -51,52 +51,69 @@ CHARACTERS = [
 ]
 # 12 plantillas listas para usar
 TEMPLATES = [
-    {"id": "devocional", "name": "Devocional diario", "emoji": "🙏", "type": "devocional",
+    {"id": "devocional", "image": "/static/img/templates/devocional.jpg", "name": "Devocional diario", "emoji": "🙏", "type": "devocional",
      "style": "Templo / Devocional", "orientation": "vertical", "resolution": "720p",
      "voice": "es-MX-JorgeNeural", "scenes": 4,
      "description": "Un mensaje corto de fe para empezar el día: una pregunta, un versículo y una decisión práctica."},
-    {"id": "noticia", "name": "Noticia rápida", "emoji": "📰", "type": "noticia",
+    {"id": "noticia", "image": "/static/img/templates/noticia.jpg", "name": "Noticia rápida", "emoji": "📰", "type": "noticia",
      "style": "Minimal", "orientation": "horizontal", "resolution": "720p",
      "voice": "es-ES-AlvaroNeural", "scenes": 3,
      "description": "Resume una noticia en 3 escenas: qué pasó, por qué importa y qué sigue."},
-    {"id": "promo", "name": "Promo de negocio", "emoji": "🚀", "type": "promocional",
+    {"id": "promo", "image": "/static/img/templates/promo.jpg", "name": "Promo de negocio", "emoji": "🚀", "type": "promocional",
      "style": "Corporativo", "orientation": "vertical", "resolution": "720p",
      "voice": "es-MX-DaliaNeural", "scenes": 3,
      "description": "Presenta tu producto o servicio: el problema, la solución y la llamada a la acción."},
-    {"id": "historia", "name": "Historia bíblica", "emoji": "📖", "type": "historia",
+    {"id": "historia", "image": "/static/img/templates/historia.jpg", "name": "Historia bíblica", "emoji": "📖", "type": "historia",
      "style": "Cinematográfico", "orientation": "horizontal", "resolution": "1080p",
      "voice": "es-ES-ElviraNeural", "scenes": 5,
      "description": "Cuenta una historia bíblica escena por escena, con personajes y moraleja final."},
-    {"id": "motivacional", "name": "Motivacional", "emoji": "🔥", "type": "motivacional",
+    {"id": "motivacional", "image": "/static/img/templates/motivacional.jpg", "name": "Motivacional", "emoji": "🔥", "type": "motivacional",
      "style": "Motivacional", "orientation": "vertical", "resolution": "720p",
      "voice": "es-US-AlonsoNeural", "scenes": 3,
      "description": "Frases fuertes para animar: el reto, la verdad y el paso de hoy."},
-    {"id": "tutorial", "name": "Tutorial paso a paso", "emoji": "🎓", "type": "tutorial",
+    {"id": "tutorial", "image": "/static/img/templates/tutorial.jpg", "name": "Tutorial paso a paso", "emoji": "🎓", "type": "tutorial",
      "style": "Pizarra", "orientation": "horizontal", "resolution": "720p",
      "voice": "es-MX-JorgeNeural", "scenes": 4,
      "description": "Enseña algo en pasos claros: qué necesitas, paso 1, paso 2 y resultado."},
-    {"id": "musica", "name": "Video musical", "emoji": "🎵", "type": "música",
+    {"id": "musica", "image": "/static/img/templates/musica.jpg", "name": "Video musical", "emoji": "🎵", "type": "música",
      "style": "Neón", "orientation": "vertical", "resolution": "720p",
      "voice": "es-MX-DaliaNeural", "scenes": 3,
      "description": "Letra o mensaje con ritmo: estrofa, estribillo y cierre con música de fondo."},
-    {"id": "cumpleanos", "name": "Cumpleaños", "emoji": "🎂", "type": "cumpleaños",
+    {"id": "cumpleanos", "image": "/static/img/templates/cumpleanos.jpg", "name": "Cumpleaños", "emoji": "🎂", "type": "cumpleaños",
      "style": "Infantil", "orientation": "vertical", "resolution": "720p",
      "voice": "es-ES-ElviraNeural", "scenes": 3,
      "description": "Felicitación animada: saludo, buenos deseos y ¡feliz cumpleaños!"},
-    {"id": "negocio", "name": "Negocio / Ventas", "emoji": "💼", "type": "negocio",
+    {"id": "negocio", "image": "/static/img/templates/negocio.jpg", "name": "Negocio / Ventas", "emoji": "💼", "type": "negocio",
      "style": "Cyberpunk", "orientation": "horizontal", "resolution": "720p",
      "voice": "es-CO-GonzaloNeural", "scenes": 3,
      "description": "Oferta y ventas: qué ofreces, por qué eres la mejor opción y cómo contactarte."},
-    {"id": "educativo", "name": "Educativo", "emoji": "📚", "type": "educativo",
+    {"id": "educativo", "image": "/static/img/templates/educativo.jpg", "name": "Educativo", "emoji": "📚", "type": "educativo",
      "style": "Acuarela", "orientation": "horizontal", "resolution": "720p",
      "voice": "es-CL-CatalinaNeural", "scenes": 4,
      "description": "Explica un tema con ejemplos: la idea, el ejemplo, el dato clave y el resumen."},
-    {"id": "deportes", "name": "Deportes", "emoji": "⚽", "type": "deportes",
+    {"id": "deportes", "image": "/static/img/templates/deportes.jpg", "name": "Deportes", "emoji": "⚽", "type": "deportes",
      "style": "3D", "orientation": "vertical", "resolution": "720p",
      "voice": "es-AR-TomasNeural", "scenes": 3,
      "description": "Resumen deportivo: el partido, el momento clave y el resultado."},
-    {"id": "cocina", "name": "Receta de cocina", "emoji": "🍳", "type": "cocina",
+    {"id": "cocina", "image": "/static/img/templates/cocina.jpg", "name": "Receta de cocina", "emoji": "🍳", "type": "cocina",
      "style": "Papel", "orientation": "vertical", "resolution": "720p",
      "voice": "es-MX-DaliaNeural", "scenes": 4,
      "description": "Una receta paso a paso: ingredientes, preparación, cocción y a servir."},
 ]
+
+
+# --- Imágenes de muestra de las plantillas ---
+# Los JPG se generan con Pillow si faltan (en Colab/Render el repo solo
+# lleva el código). Si Pillow falla, la página sigue funcionando: el
+# <img> lleva onerror y muestra el emoji de la plantilla.
+try:
+    _tpl_dir = BASE_DIR / "static" / "img" / "templates"
+    _missing = [t for t in TEMPLATES if not (_tpl_dir / f"{t['id']}.jpg").exists()]
+    if _missing:
+        from tools.make_template_images import make_one, PALETTE
+        _tpl_dir.mkdir(parents=True, exist_ok=True)
+        for _t in _missing:
+            _c1, _c2, _letter, _title = PALETTE[_t["id"]]
+            make_one(_t["id"], _c1, _c2, _letter, _title, _tpl_dir / f"{_t['id']}.jpg")
+except Exception:
+    pass
